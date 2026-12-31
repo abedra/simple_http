@@ -17,7 +17,11 @@ ergonomics with a small footprint.
 Building needs `g++` with C++17 and libcurl.
 
 - `make` (or `make all`): build the `tests` binary from both test files and run it
-- `make unit_tests`: build the unit test binary; run it with `./unit_tests`
+- `make tests`: build the `tests` binary without running it. To run only the unit
+  tests, without the test server, follow with `./tests '~Integration Tests'`
+  (standard Catch2 test exclusion; not run here)
+- `make unit_tests`: does not link on its own, because `test/unit_tests.cpp` has
+  no `main` (`CATCH_CONFIG_MAIN` is only in `test/integration_tests.cpp`)
 - `make integration_tests`: build the integration test binary; run it with
   `./integration_tests`
 - `make clean`: remove `test/*.o` and `tests`
