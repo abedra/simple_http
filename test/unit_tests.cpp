@@ -1,4 +1,4 @@
-#include "catch.hpp"
+#include <catch2/catch_test_macros.hpp>
 #include "../simple_http.hpp"
 
 TEST_CASE("Predicates")
@@ -40,6 +40,9 @@ TEST_CASE("Predicates")
     CHECK(informational(SimpleHttp::CONTINUE));
     CHECK(informational(SimpleHttp::PROCESSING));
     CHECK(informational(SimpleHttp::EARLY_HINTS));
+    CHECK(informational(SimpleHttp::HttpStatusCode{199}));
+    CHECK(!informational(SimpleHttp::HttpStatusCode{99}));
+    CHECK(!informational(SimpleHttp::HttpStatusCode{200}));
     CHECK(!informational(SimpleHttp::OK));
   }
 
@@ -52,8 +55,9 @@ TEST_CASE("Predicates")
     CHECK(successful(SimpleHttp::NO_CONTENT));
     CHECK(!successful(SimpleHttp::INTERNAL_SERVER_ERROR));
 
-    //TODO: this exposes the issue with not using an explicit set
     CHECK(successful(SimpleHttp::HttpStatusCode{209}));
+    CHECK(successful(SimpleHttp::HttpStatusCode{299}));
+    CHECK(!successful(SimpleHttp::HttpStatusCode{300}));
   }
 
   SECTION("redirect")
@@ -63,6 +67,9 @@ TEST_CASE("Predicates")
     CHECK(redirect(SimpleHttp::MULTIPLE_CHOICE));
     CHECK(redirect(SimpleHttp::TEMPORARY_REDIRECT));
     CHECK(redirect(SimpleHttp::PERMANENT_REDIRECT));
+    CHECK(redirect(SimpleHttp::HttpStatusCode{399}));
+    CHECK(!redirect(SimpleHttp::HttpStatusCode{299}));
+    CHECK(!redirect(SimpleHttp::HttpStatusCode{400}));
     CHECK(!redirect(SimpleHttp::OK));
   }
 
@@ -73,6 +80,9 @@ TEST_CASE("Predicates")
     CHECK(client_error(SimpleHttp::BAD_REQUEST));
     CHECK(client_error(SimpleHttp::PAYMENT_REQUIRED));
     CHECK(client_error(SimpleHttp::UNAVAILABLE_FOR_LEGAL_REASONS));
+    CHECK(client_error(SimpleHttp::HttpStatusCode{499}));
+    CHECK(!client_error(SimpleHttp::HttpStatusCode{399}));
+    CHECK(!client_error(SimpleHttp::HttpStatusCode{500}));
     CHECK(!client_error(SimpleHttp::OK));
   }
 
@@ -83,6 +93,9 @@ TEST_CASE("Predicates")
     CHECK(server_error(SimpleHttp::INTERNAL_SERVER_ERROR));
     CHECK(server_error(SimpleHttp::GATEWAY_TIMEOUT));
     CHECK(server_error(SimpleHttp::NETWORK_AUTHENTICATION_REQUIRED));
+    CHECK(server_error(SimpleHttp::HttpStatusCode{599}));
+    CHECK(!server_error(SimpleHttp::HttpStatusCode{499}));
+    CHECK(!server_error(SimpleHttp::HttpStatusCode{600}));
     CHECK(!server_error(SimpleHttp::OK));
   }
 }
@@ -255,4 +268,10 @@ TEST_CASE("HttpResult")
         }
     );
   }
+}
+TEST_CASE("Changing a structured URL updates its value") {
+  SimpleHttp::HttpUrl url{SimpleHttp::Protcol{"https"}, SimpleHttp::Host{"example.com"}};
+  static_cast<void>(url.with_path_segments(
+      SimpleHttp::PathSegments{{SimpleHttp::PathSegment{"users"}}}));
+  CHECK(url.value() == "https://example.com/users");
 }

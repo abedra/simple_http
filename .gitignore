@@ -4,3 +4,7 @@ tests
 venv
 .idea
 cmake-build-debug
+/build/
+/cmake-build-*/
+__pycache__/
+.venv/

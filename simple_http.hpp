@@ -2,12 +2,15 @@
 
 #include <algorithm>
 #include <curl/curl.h>
+#include <cstdint>
+#include <new>
 #include <functional>
 #include <numeric>
 #include <optional>
 #include <ostream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -53,7 +56,8 @@ template <typename Name, typename A> struct Tiny {
     return lhs.value() >= rhs.value();
   }
 
-  explicit operator A &() const noexcept { return value(); }
+  explicit operator A &() noexcept { return value_; }
+  explicit operator const A &() const noexcept { return value(); }
 
   [[nodiscard]] const A &value() const noexcept { return value_; }
 
@@ -64,7 +68,7 @@ template <typename Name, typename A> struct Tiny {
   }
 
 protected:
-  A value_;
+  A value_{};
 };
 
 #define SIMPLE_HTTP_TINY_STRING(Name)                                          \
@@ -359,7 +363,7 @@ struct HttpUrl final {
           QueryParameters query_parameters = {})
       : protocol_(std::move(protocol)), host_(std::move(host)),
         path_segments_(std::move(path_segments)),
-        query_parameters_(std::move(query_parameters)), value_(to_string()) {}
+        query_parameters_(std::move(query_parameters)) {}
 
   explicit HttpUrl(std::string value)
       : protocol_(detect_protocol(value)), value_(std::move(value)) {}
@@ -512,24 +516,23 @@ inline static HttpStatusCode NETWORK_AUTHENTICATION_REQUIRED =
     HttpStatusCode{511};
 
 inline static Predicate<HttpStatusCode> informational() {
-  return between_inclusive(CONTINUE, EARLY_HINTS);
+  return between_inclusive(HttpStatusCode{100}, HttpStatusCode{199});
 }
 
 inline static Predicate<HttpStatusCode> successful() {
-  return between_inclusive(OK, IM_USED);
+  return between_inclusive(HttpStatusCode{200}, HttpStatusCode{299});
 }
 
 inline static Predicate<HttpStatusCode> redirect() {
-  return between_inclusive(MULTIPLE_CHOICE, PERMANENT_REDIRECT);
+  return between_inclusive(HttpStatusCode{300}, HttpStatusCode{399});
 }
 
 inline static Predicate<HttpStatusCode> client_error() {
-  return between_inclusive(BAD_REQUEST, UNAVAILABLE_FOR_LEGAL_REASONS);
+  return between_inclusive(HttpStatusCode{400}, HttpStatusCode{499});
 }
 
 inline static Predicate<HttpStatusCode> server_error() {
-  return between_inclusive(INTERNAL_SERVER_ERROR,
-                           NETWORK_AUTHENTICATION_REQUIRED);
+  return between_inclusive(HttpStatusCode{500}, HttpStatusCode{599});
 }
 
 struct Client final {
@@ -567,6 +570,8 @@ struct Client final {
        const Predicate<HttpStatusCode> &successPredicate,
        const Headers &headers = {}) const {
     CurlSetupCallback setup = [&](CURL *curl) {
+      curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE,
+                       static_cast<curl_off_t>(body.value().size()));
       curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.value().c_str());
     };
 
@@ -584,6 +589,8 @@ struct Client final {
       const Headers &headers = {}) const {
     CurlSetupCallback setup = [&](CURL *curl) {
       curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PUT");
+      curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE,
+                       static_cast<curl_off_t>(body.value().size()));
       curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.value().c_str());
     };
 
@@ -634,8 +641,17 @@ struct Client final {
           const CurlSetupCallback &curl_setup_callback,
           const Predicate<HttpStatusCode> &successPredicate) const {
     CurlWrapper curlWrapper{successPredicate};
+    if (!curlWrapper.valid()) {
+      return HttpResult{HttpFailure{HttpConnectionFailure{
+          "Could not initialize libcurl"}}};
+    }
 
-    curlWrapper.execute_header_callback(curl_header_callback);
+    try {
+      curlWrapper.execute_header_callback(curl_header_callback);
+    } catch (const std::bad_alloc &) {
+      return HttpResult{HttpFailure{HttpConnectionFailure{
+          curl_easy_strerror(CURLE_OUT_OF_MEMORY)}}};
+    }
     curlWrapper.add_option(CURLOPT_URL, url.value().c_str());
     curlWrapper.add_option(CURLOPT_VERBOSE, debug_ ? 1L : 0L);
 
@@ -653,21 +669,43 @@ private:
   bool debug_;
   bool verify_;
 
-  static size_t write_callback(void *contents, size_t size, size_t nmemb,
-                               void *userp) {
-    ((std::string *)userp)->append((char *)contents, size * nmemb); // NOLINT
-    return size * nmemb;
+  static size_t write_callback(char *contents, size_t size, size_t nmemb,
+                               void *userp) noexcept {
+    const size_t length = size * nmemb;
+    try {
+      static_cast<std::string *>(userp)->append(contents, length);
+      return length;
+    } catch (...) {
+      return 0;  // Report a write failure to libcurl.
+    }
+  }
+
+  static size_t header_callback(char *contents, size_t size, size_t nmemb,
+                                void *userp) noexcept {
+    auto &headers = *static_cast<std::string *>(userp);
+    if (size * nmemb >= 5 && std::string_view(contents, 5) == "HTTP/") {
+      headers.clear();
+    }
+    return write_callback(contents, size, nmemb, userp);
   }
 
   static CurlHeaderCallback make_header_callback(const Headers &headers) {
     return headers.empty()
                ? NoopCurlHeaderCallback
                : [&headers](curl_slist *chunk) {
-                   for (const auto &[key, value] : headers) {
-                     chunk =
-                         curl_slist_append(chunk, (key + ": " + value).c_str());
+                   try {
+                     for (const auto &[key, value] : headers) {
+                       curl_slist *next =
+                           curl_slist_append(chunk, (key + ": " + value).c_str());
+                       if (!next) {
+                         throw std::bad_alloc{};
+                       }
+                       chunk = next;
+                     }
+                   } catch (...) {
+                     curl_slist_free_all(chunk);
+                     throw;
                    }
-
                    return chunk;
                  };
   }
@@ -682,8 +720,12 @@ private:
       curl_slist_free_all(slist_);
     }
 
+    [[nodiscard]] bool valid() const { return curl_ != nullptr; }
+
     template <class A> void add_option(const CURLoption option, A value) {
-      curl_easy_setopt(curl_, option, value);
+      if (setup_status_ == CURLE_OK) {
+        setup_status_ = curl_easy_setopt(curl_, option, value);
+      }
     }
 
     void execute_header_callback(const CurlHeaderCallback &header_callback) {
@@ -698,19 +740,27 @@ private:
       std::string body_buffer;
       std::string header_buffer;
 
-      curl_easy_setopt(curl_, CURLOPT_WRITEFUNCTION, write_callback);
-      curl_easy_setopt(curl_, CURLOPT_WRITEDATA, &body_buffer);
-      curl_easy_setopt(curl_, CURLOPT_HTTPHEADER, slist_);
-      curl_easy_setopt(curl_, CURLOPT_HEADERDATA, &header_buffer);
+      add_option(CURLOPT_WRITEFUNCTION, write_callback);
+      add_option(CURLOPT_WRITEDATA, &body_buffer);
+      add_option(CURLOPT_HTTPHEADER, slist_);
+      add_option(CURLOPT_HEADERFUNCTION, header_callback);
+      add_option(CURLOPT_HEADERDATA, &header_buffer);
 
-      CURLcode res = curl_easy_perform(curl_);
+      CURLcode res = setup_status_;
+      if (res == CURLE_OK) {
+        res = curl_easy_perform(curl_);
+      }
       if (res != CURLE_OK) {
         return HttpResult{
             HttpFailure{HttpConnectionFailure{curl_easy_strerror(res)}}};
       }
 
-      int64_t status_code = 0;
-      curl_easy_getinfo(curl_, CURLINFO_RESPONSE_CODE, &status_code);
+      long status_code = 0;
+      res = curl_easy_getinfo(curl_, CURLINFO_RESPONSE_CODE, &status_code);
+      if (res != CURLE_OK) {
+        return HttpResult{
+            HttpFailure{HttpConnectionFailure{curl_easy_strerror(res)}}};
+      }
 
       HttpStatusCode status{status_code};
       HttpResponse httpResponse =
@@ -725,6 +775,7 @@ private:
     CURL *curl_;
     curl_slist *slist_;
     Predicate<HttpStatusCode> success_predicate_;
+    CURLcode setup_status_ = CURLE_OK;
   };
 };
 } // namespace SimpleHttp

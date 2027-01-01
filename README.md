@@ -1,75 +1,67 @@
 # Simple Http
 
-Simple Http is a header only C++ wrapper for libcurl. The aim is to have a small wrapper that introduces type safety and ergonomics while maintaining a small footprint.
+Simple Http is a header-only C++17 wrapper for libcurl. It introduces type safety and ergonomics while maintaining a small footprint. The library represents the outcome of an HTTP request as an `HttpResult`, which holds either an `HttpFailure` or an `HttpSuccess`. Failures contain either a libcurl error or the HTTP response that failed the application's status predicate.
 
 ## Quick Start
 
-The following example demonstrates an `HTTP GET` request with JSON parsing provided by `nlohmann::json`. All calls will return an `HttpResult`, which holds an underlying type of `std::variant<SimpleHttp::HttpFailure, SimpleHttp::HttpSuccess>`. An exhaustive handling of this result type can be performed by calling the `match` method and providing functions to handle success and failure. The `match` function expects unification of the witness type.
+See [the JSONPlaceholder example](example/jsonplaceholder/main.cpp) and the associated [article](https://aaronbedra.com/post/failure_synthesis/). The example matches all of the HTTP result paths and parses the JSON response into an application-specific result. By default, the client expects an HTTP 200 response. Callers can pass their own predicate, for example `SimpleHttp::successful()` for any 2xx response.
 
-```c++
-#include <iostream>
-#include "nlohmann/json.hpp"
-#include "simple_http.hpp"
+## Build and test
 
-int main() {
-  SimpleHttp::Client client;
-  SimpleHttp::HttpUrl url{"https://jsonplaceholder.typicode.com/users"};
-  client.get(url).template match<void>(
-      [&url](const SimpleHttp::HttpFailure &failure){
-        failure.template match<void>(
-            [&url](const SimpleHttp::HttpConnectionFailure &connectionFailure) {
-              std::cout << "Failed GET for: " << url.value() << ", " << connectionFailure.value() << std::endl;
-            },
-            [&url](const SimpleHttp::HttpResponse &semanticFailure) {
-              std::cout << "Failed GET for: " << url.value() << ", " << semanticFailure << std::endl;
-            }
-        );
-      },
-      [](const SimpleHttp::HttpSuccess &success){
-        auto parsed = nlohmann::json::parse(success.body().value());
-        std::cout << parsed[0]["id"] << std::endl;
-      }
-  );
-}
+On Ubuntu, install the C++ toolchain and the test and example dependencies.
+
+```sh
+sudo apt update
+sudo apt install build-essential cmake libcurl4-openssl-dev catch2 nlohmann-json3-dev python3 python3-flask
+cmake -S . -B build
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
 ```
+
+Alternatively, install Flask in a virtual environment using `test/support/server/requirements.txt` and configure CMake with the environment's Python interpreter. CTest starts an isolated loopback server on an available port and runs both integration and example tests. An Internet connection is unnecessary for the tests.
+
+The Makefile provides convenience targets for these same CMake commands. `make` builds and tests the project, and `make tests` builds without running the tests.
+
+Run the examples from the build directory:
+
+```sh
+./build/raw_http
+./build/example/jsonplaceholder/jsonplaceholder
+```
+
+Both commands accept an optional URL argument for testing another endpoint.
+
+## Docker
+
+The provided Dockerfile installs the build and test dependencies.
+
+```sh
+docker build -t simple-http .
+docker run --rm --user "$(id -u):$(id -g)" \
+  --volume "$PWD:/work" --workdir /work simple-http \
+  bash -ec 'cmake -S . -B build; cmake --build build --parallel 2; ctest --test-dir build --output-on-failure'
+```
+
+GitHub Actions runs these checks on commits and pull requests.
 
 ## Installation
 
-Simple Http is a header only library. You can simply download and place in your project, or embed it with your favorite package manager. Using Simple Http will introduce a dependency on cURL, so you will need to ensure you link to curl when compiling your program.
-
-## Embedding With CMake
-
-The following example demonstrates how to embed Simple Http into your project using CMake's `FetchContent` (CMake 3.11 or later).
+The library consists of `simple_http.hpp` and requires libcurl. You can add the header to an existing C++17 project and link libcurl directly, or consume the CMake target through `FetchContent`:
 
 ```cmake
 include(FetchContent)
 
 FetchContent_Declare(simple_http
     GIT_REPOSITORY https://github.com/abedra/simple_http
-    GIT_TAG master # it's better to pick specific sha or tag here
-    CONFIGURE_COMMAND ""
-    BUILD_COMMAND "")
+    GIT_TAG master # Pin an exact commit or release in your own project.
+)
+FetchContent_MakeAvailable(simple_http)
 
-FetchContent_GetProperties(simple_http)
-
-if(NOT simple_http_POPULATED)
-  FetchContent_Populate(simple_http)
-endif()
-
-add_library(simple_http INTERFACE)
-target_include_directories(simple_http INTERFACE ${simple_http_SOURCE_DIR})
-
-# You may have a different way of resolving cURL. This is only here to provide a complete example
-find_package(CURL)
-if (CURL_FOUND)
-  include_directories(${CURL_INCLUDE_DIR})
-else (CURL_FOUND)
-  message(FATAL_ERROR "CURL not found")
-endif (CURL_FOUND)
-
-target_link_libraries(${PROJECT_NAME} PRIVATE simple_http curl)
+target_link_libraries(${PROJECT_NAME} PRIVATE SimpleHttp::simple_http)
 ```
+
+The target provides its include directory, C++17 requirement, and libcurl linkage. Test and example dependencies are needed only when their respective build options are enabled.
 
 ## Advanced Usage
 
-The [integration tests](test/integration_tests.cpp) are a good source of examples for the features provided by Simple Http. It is recommended to read through the tests to get a better sense for how to consume this library.
+The [unit tests](test/unit_tests.cpp) and [integration tests](test/integration_tests.cpp) are a good source of examples for the features provided by Simple Http.

@@ -1,24 +1,22 @@
-default: all
+BUILD_DIR ?= build
 
-test/unit_tests.o: simple_http.hpp test/unit_tests.cpp
-	g++ -Wall -Werror -Wno-unused-function -std=c++17 -c test/unit_tests.cpp -o test/unit_tests.o
+.PHONY: all build tests check unit_tests integration_tests clean
+all: check
 
-unit_tests: test/unit_tests.o
-	g++ test/unit_tests.o -o unit_tests -lcurl
+build:
+	cmake -S . -B $(BUILD_DIR)
+	cmake --build $(BUILD_DIR) --parallel
 
-test/integration_tests.o: simple_http.hpp test/integration_tests.cpp
-	g++ -Wall -Werror -std=c++17 -c test/integration_tests.cpp -o test/integration_tests.o
+tests: build
 
-integration_tests: test/integration_tests.o
-	g++ test/integration_tests.o -o integration_tests -lcurl
+check: build
+	ctest --test-dir $(BUILD_DIR) --output-on-failure
 
-tests: test/unit_tests.o test/integration_tests.o
-	g++ test/unit_tests.o test/integration_tests.o -o tests -lcurl
+unit_tests: build
+	ctest --test-dir $(BUILD_DIR) -R '^unit$' --output-on-failure
 
-.PHONY: all
-all: tests
-	./tests
+integration_tests: build
+	ctest --test-dir $(BUILD_DIR) -R '^integration$' --output-on-failure
 
-.PHONY: clean
 clean:
-	rm -f test/*.o tests
+	@if [ -f "$(BUILD_DIR)/CMakeCache.txt" ]; then cmake --build "$(BUILD_DIR)" --target clean; fi

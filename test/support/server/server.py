@@ -42,5 +42,25 @@ def delete():
 def trace():
     return Response(request.data, status=200, mimetype='message/http')
 
+@app.route('/users')
+def users():
+    return json.dumps([{'id': 1}])
+
+@app.route('/invalid-json')
+def invalid_json():
+    return 'not JSON'
+
+@app.route('/invalid-id')
+def invalid_id():
+    return json.dumps([{'id': 'bad'}])
+
+@app.route('/missing')
+def missing():
+    return 'missing', 404
+
+@app.route('/echo', methods=['POST'])
+def echo():
+    return Response(request.data, mimetype='application/octet-stream')
+
 if __name__ == '__main__':
     app.run()

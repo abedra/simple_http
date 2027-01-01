@@ -2,41 +2,45 @@
 
 ## Project context
 
-Simple Http is a header-only C++ wrapper for libcurl that aims for type safety and
-ergonomics with a small footprint.
+Simple Http is a header-only C++17 wrapper for libcurl that aims for type
+safety and ergonomics with a small footprint.
 
-- `simple_http.hpp`: the whole library, in namespace `SimpleHttp`
-- `test/unit_tests.cpp`, `test/integration_tests.cpp`: Catch2 tests
-  (`test/catch.hpp` and `test/json.hpp` are included headers)
-- `test/support/server/`: Flask server (`server.py`, `requirements.txt`) for
-  local testing
-- `example/jsonplaceholder/`: CMake example that consumes the library
+- `simple_http.hpp`: the library, in namespace `SimpleHttp`.
+- `test/unit_tests.cpp`, `test/integration_tests.cpp`: Catch2 v3 tests.
+- `test/support/server/`: Flask loopback fixture and test runner.
+- `example/`: raw libcurl and typed JSONPlaceholder examples.
+- `CMakeLists.txt`: library target, tests, and examples.
+- `Dockerfile`: Ubuntu toolchain for local and CI validation.
 
 ## Build and checks
 
-Building needs `g++` with C++17 and libcurl.
+Requires a C++17 compiler, CMake 3.21 or newer, and libcurl. Tests and examples
+use Catch2 v3, nlohmann/json, and a Python interpreter with Flask installed.
+The README documents the packages and Docker build.
 
-- `make` (or `make all`): build the `tests` binary from both test files and run it
-- `make tests`: build the `tests` binary without running it. To run only the unit
-  tests, without the test server, follow with `./tests '~Integration Tests'`
-  (standard Catch2 test exclusion; not run here)
-- `make unit_tests`: does not link on its own, because `test/unit_tests.cpp` has
-  no `main` (`CATCH_CONFIG_MAIN` is only in `test/integration_tests.cpp`)
-- `make integration_tests`: build the integration test binary; run it with
-  `./integration_tests`
-- `make clean`: remove `test/*.o` and `tests`
+- `cmake -S . -B build`
+- `cmake --build build --parallel`
+- `ctest --test-dir build --output-on-failure`
+- `make`: configure, build, and run all CTest checks.
+- `make tests`: configure and build without running the checks.
+- `make unit_tests`, `make integration_tests`: run the corresponding checks.
+- `make clean`: clean configured build outputs.
 
-For the test server, install `test/support/server/requirements.txt` and run
-`python test/support/server/server.py`.
+The CTest fixture automatically starts a loopback server on a free port.
+CI runs the same commands in the Docker toolchain.
 
 ## Pitfalls
 
-- `make` runs the integration tests too, which use `localhost:5000`: start the
-  test server first.
-- The Makefile compiles with `-std=c++17` and `-Werror`, while `.clangd` sets
-  `-std=c++20`; code must build as C++17.
-- The example fetches `simple_http` from GitHub `master`, so building it does not
-  test your local `simple_http.hpp`.
+- Keep the library compatible with C++17.
+- The library is header-only. The `SimpleHttp::simple_http` target supplies
+  include paths and libcurl linkage.
+- Preserve `HttpResult` and `HttpFailure` distinctions. A completed transfer
+  may produce an HTTP response that fails the caller's success predicate.
+- JSON parsing belongs to consuming application code.
+- Integration tests must not rely on the public JSONPlaceholder API. They
+  exercise deterministic local endpoints using the actual library and examples.
+- The repository intentionally uses packaged Catch2 and nlohmann/json
+  dependencies rather than vendored obsolete single-header copies.
 
 ## Maintaining agent instructions
 

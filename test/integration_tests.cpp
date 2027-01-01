@@ -1,8 +1,8 @@
-#define CATCH_CONFIG_MAIN
-
-#include "catch.hpp"
-#include "json.hpp"
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_vector.hpp>
+#include <nlohmann/json.hpp>
 #include "../simple_http.hpp"
+#include <cstdlib>
 
 using namespace SimpleHttp;
 
@@ -59,7 +59,7 @@ static void CHECK_SUCCESS_HEADERS(const HttpResult &result,
       },
       [&key, &expected](const HttpSuccess &success){
         CHECK_THAT(vec(success.headers().value().at(key), ','),
-                   Catch::UnorderedEquals(expected));
+                   Catch::Matchers::UnorderedEquals(expected));
       }
   );
 }
@@ -103,12 +103,13 @@ static void CHECK_CONNECTION_FAILURE(const HttpResult &result, const HttpConnect
 }
 
 
-TEST_CASE("Integration Tests")
+TEST_CASE("Integration Tests", "[integration]")
 {
   Client client;
   HttpUrl url = HttpUrl()
       .with_protocol(Protcol{"http"})
-      .with_host(Host{"localhost:5000"});
+      .with_host(Host{std::getenv("SIMPLE_HTTP_TEST_HOST")
+            ? std::getenv("SIMPLE_HTTP_TEST_HOST") : "localhost:5000"});
 
   SECTION("GET Request")
   {
@@ -211,6 +212,28 @@ TEST_CASE("Integration Tests")
     Predicate<HttpStatusCode> successPredicate = eq(METHOD_NOT_ALLOWED);
 
     CHECK_SUCCESS_STATUS(client.get(httpUrl, successPredicate), METHOD_NOT_ALLOWED);
+  }
+
+  SECTION("Unexpected HTTP status preserves the response")
+  {
+    HttpUrl httpUrl = url.with_path_segments(PathSegments{{PathSegment{"missing"}}});
+    const auto result = client.get(httpUrl);
+    REQUIRE(result.failure().has_value());
+    result.failure()->match<void>(
+        [](const HttpConnectionFailure &failure) { FAIL(failure.value()); },
+        [](const HttpResponse &response) {
+          CHECK(response.status == NOT_FOUND);
+          CHECK(response.body.value() == "missing");
+        });
+  }
+
+  SECTION("Binary request body")
+  {
+    HttpUrl httpUrl = url.with_path_segments(PathSegments{{PathSegment{"echo"}}});
+    const std::string body("a\0b", 3);
+    const Headers headers{{"Content-Type", "application/octet-stream"}};
+    CHECK_SUCCESS_BODY(client.post(httpUrl, HttpRequestBody{body}, headers),
+                       HttpResponseBody{body});
   }
 
   SECTION("Ranged response success predicate")
